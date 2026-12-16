@@ -90,7 +90,7 @@ platforms/windows/dist/cloud_pinyin_async_helper.exe
 .\platforms\windows\manage-helper.ps1 -Action Install -RimeUserDir $RimeUserDir
 ```
 
-升级时先执行 `.\platforms\windows\manage-helper.ps1 -Action Uninstall`，并结束当前会话中旧版 `cloud_pinyin_async_helper.exe`，再替换程序文件并重新注册。卸载时执行 `.\platforms\windows\manage-helper.ps1 -Action Uninstall`。
+从旧版升级时先执行安装命令以接管旧任务，再执行 `.\platforms\windows\manage-helper.ps1 -Action Stop`、替换程序文件并重新安装。卸载时执行 `.\platforms\windows\manage-helper.ps1 -Action Uninstall`。
 
 ## 白霜配置：第 3 位开始、最多 5 个
 
@@ -154,12 +154,14 @@ filter 仍会处理同文去重与补查，但显示时不再预留本地位置�
 
 helper 由当前 Windows 用户的计划任务启动：
 
-- 注册后立即启动，之后在用户登录时启动；异常退出后由任务计划程序重试。
+- 注册后立即启动，并在用户登录时启动；电池供电时保持运行。任务每 5 分钟检查一次，进程退出后持续低频重启。
 - Lua 在初始化和普通输入时只读写状态文件，不启动进程。
 - session-local mutex 防止重复实例。
 - 每 50 ms 检查请求文件元数据，仅在文件变化时读取内容；每 2 秒更新心跳。
 - 主循环不等待 HTTP。每个来源只有一个 worker，忙碌期间的新请求覆盖旧 pending；当前请求达到 `timeout_ms` 后立即关闭，迟到结果丢弃。
 - 关闭小狼毫后 helper 继续驻留，注销登录任务可停止并移除它。
+- `manage-helper.ps1 -Action Status` 查看状态；`Stop` 停止并禁用自动恢复，`Start` 重新启用并启动。
+- 计划任务检查进程退出，不检测活着但无响应的进程；同一用户并发交互会话不受支持。
 
 详见 [`../../docs/architecture.md`](../../docs/architecture.md)。
 

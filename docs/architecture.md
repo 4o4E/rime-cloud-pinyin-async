@@ -81,7 +81,7 @@ filter 最多预读 50 个本地候选：先按原顺序输出 `insert_after` �
 
 ## Windows 当前生命周期
 
-Windows helper 由用户登录任务独立启动，通过 session-local mutex 保证单实例。安装脚本注册任务并立即启动；异常退出时任务计划程序重试。Lua 在初始化和输入过程中都不启动进程。
+Windows helper 由用户交互会话中的登录任务独立启动，通过 session-local mutex 保证单实例。任务允许电池供电，每 5 分钟触发一次以持续恢复退出的进程，运行中跳过重复启动；手动 Stop 禁用触发。Lua 在初始化和输入过程中都不启动进程。
 
 主循环每 50 ms 检查请求文件元数据，仅在变化时读取内容，并每 2 秒写一次心跳；它不执行或等待 HTTP。搜狗和 Google 各有一个低优先级长期 worker，任一 worker 阻塞时只占用自身线程且只保留最新 pending 请求，因此线程数和积压量有固定上限。Lua 将 6 秒内更新过的心跳视为存活。
 
@@ -91,9 +91,11 @@ Windows 弱网回归使用 helper 的隔离测试模式：Google worker 模拟�
 
 ## macOS 共享 helper 生命周期
 
-Swift helper 由当前用户的 launchd agent 启动，通过 Rime 用户目录中的 `flock` 锁保证单实例。不同 Rime 用户目录分别注册 agent；helper 退出后由 launchd 重启。Lua 不启动进程，采用 6 秒心跳存活窗口。
+Swift helper 由当前用户的 launchd agent 启动，通过 Rime 用户目录中的 `flock` 锁保证单实例。不同 Rime 用户目录分别注册 agent；helper 退出后由 launchd 重启，重复启动至少间隔 60 秒。Lua 不启动进程，采用 6 秒心跳存活窗口。
 
-helper 每 20 ms 检查请求文件、每 2 秒写一次心跳。前端重启后原 helper 可以继续复用。
+helper 每 20 ms 检查请求文件、每 2 秒写一次心跳；单个后台 worker 处理网络请求，繁忙时只保留最新 pending 请求。前端重启后原 helper 可以继续复用。
+
+两端都按请求文件写入时间、输入防抖和超时计算截止时间；后台重启或休眠恢复后不会启动已经过期的请求，也不会发布超过截止时间的结果。
 
 每次成功写入新 revision 后，helper 都会发布目录限定的鼠须管刷新通知。Fcitx5 不监听该通知，仍使用自己的进程内 addon，因此两个前端可以共享 helper 源码而不共享 Rime 运行目录或 session。
 

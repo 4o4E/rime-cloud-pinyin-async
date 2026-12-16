@@ -71,6 +71,8 @@ try {
     }
     [Environment]::SetEnvironmentVariable('RIME_CLOUD_TEST_SOGOU_DELAY_MS', '20', 'Process')
     [Environment]::SetEnvironmentVariable('RIME_CLOUD_TEST_GOOGLE_DELAY_MS', '10000', 'Process')
+    Write-TestRequest -Path $requestPath -Id 'expired-before-start' -PinyinInput 'jiuqingqiu'
+    [IO.File]::SetLastWriteTimeUtc($requestPath, [DateTime]::UtcNow.AddMinutes(-1))
 
     $quotedDirectory = '"' + $testDirectory.Replace('"', '\"') + '"'
     $process = Start-Process `
@@ -84,6 +86,15 @@ try {
         -TimeoutMilliseconds 3000 `
         -FailureMessage 'Helper did not create a heartbeat.' | Out-Null
     $heartbeatBefore = [IO.File]::ReadAllText($heartbeatPath).Trim()
+    Wait-Condition `
+        -Condition {
+            (Test-Path -LiteralPath $logPath) -and
+            ([IO.File]::ReadAllText($logPath) -match 'query expired before start id=expired-before-start')
+        } `
+        -TimeoutMilliseconds 3000 `
+        -FailureMessage 'Helper did not discard the request left by a previous session.' | Out-Null
+    if (Test-Path -LiteralPath $responsePath) { throw 'An expired request produced a response.' }
+
 
     Write-TestRequest -Path $requestPath -Id 'weak-test-1' -PinyinInput 'ceshi'
     $firstResponseMilliseconds = Wait-Condition `

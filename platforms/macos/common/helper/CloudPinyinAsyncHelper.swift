@@ -49,15 +49,19 @@ private final class CloudPinyinService {
   private let logURL: URL
   private let lockURL: URL
   private let refreshNotificationObject: String
+  private let testMode: Bool
   private let logQueue = DispatchQueue(label: "rime.cloud-pinyin.log")
+  private let workerCondition = NSCondition()
+  private var workerPending: RequestState?
   private var lockDescriptor: Int32 = -1
 
-  init(userDirectoryPath: String) {
+  init(userDirectoryPath: String, testMode: Bool = false) {
     let directory = URL(fileURLWithPath: userDirectoryPath, isDirectory: true)
     requestURL = directory.appendingPathComponent("cloud_pinyin_async.request")
     responseURL = directory.appendingPathComponent("cloud_pinyin_async.response")
     heartbeatURL = directory.appendingPathComponent("cloud_pinyin_async.heartbeat")
     logURL = directory.appendingPathComponent("cloud_pinyin_async.log")
+    self.testMode = testMode
     lockURL = directory.appendingPathComponent("cloud_pinyin_async.lock")
     refreshNotificationObject = directory.standardizedFileURL.path
   }
@@ -73,6 +77,7 @@ private final class CloudPinyinService {
       }
     }
 
+    DispatchQueue.global(qos: .utility).async { self.runWorker() }
     log("helper started pid=\(getpid())")
     var observedRequestID: String?
     var pending: RequestState?
@@ -101,11 +106,36 @@ private final class CloudPinyinService {
           )
           if now >= due {
             pending = nil
-            process(request)
+            if now < requestDeadline(request) {
+              workerCondition.lock()
+              workerPending = request
+              workerCondition.signal()
+              workerCondition.unlock()
+            } else {
+              log("query expired before start id=\(request.id)")
+            }
           }
         }
       }
       Thread.sleep(forTimeInterval: 0.02)
+    }
+  }
+
+  private func requestDeadline(_ request: RequestState) -> Date {
+    request.modifiedAt.addingTimeInterval(
+      Double(request.delayMilliseconds + request.timeoutMilliseconds) / 1_000)
+  }
+
+  private func runWorker() {
+    while true {
+      workerCondition.lock()
+      while workerPending == nil { workerCondition.wait() }
+      let request = workerPending!
+      workerPending = nil
+      workerCondition.unlock()
+      if Date() < requestDeadline(request) && readRequest()?.id == request.id {
+        process(request)
+      }
     }
   }
 
@@ -173,7 +203,7 @@ private final class CloudPinyinService {
           maximum: request.maxCandidates
         )
 
-        guard readRequest()?.id == request.id else {
+        guard Date() < requestDeadline(request), readRequest()?.id == request.id else {
           log("query stale id=\(request.id), result discarded")
           return
         }
@@ -209,13 +239,13 @@ private final class CloudPinyinService {
 
     group.enter()
     DispatchQueue.global(qos: .userInitiated).async {
-      accept(self.fetchSogou(request))
+      accept(self.testMode ? self.testProvider("sogou", request) : self.fetchSogou(request))
       group.leave()
     }
 
     group.enter()
     DispatchQueue.global(qos: .userInitiated).async {
-      accept(self.fetchGoogle(request))
+      accept(self.testMode ? self.testProvider("google", request) : self.fetchGoogle(request))
       group.leave()
     }
 
@@ -227,6 +257,13 @@ private final class CloudPinyinService {
         )
       }
     }
+  }
+
+  private func testProvider(_ provider: String, _ request: RequestState) -> ProviderResult {
+    Thread.sleep(forTimeInterval: 4)
+    let candidate = CandidateRecord(text: "测试", pinyin: request.queryInput,
+                                    fromSogou: provider == "sogou", fromGoogle: provider == "google")
+    return ProviderResult(provider: provider, status: "ok", elapsedMilliseconds: 4_000, candidates: [candidate])
   }
 
   private func fetchGoogle(_ request: RequestState) -> ProviderResult {
@@ -546,12 +583,14 @@ private final class CloudPinyinService {
     do {
       try (lines.joined(separator: "\n") + "\n")
         .write(to: responseURL, atomically: true, encoding: .utf8)
-      DistributedNotificationCenter.default().postNotificationName(
-        squirrelRefreshNotification,
-        object: refreshNotificationObject,
-        userInfo: nil,
-        deliverImmediately: true
-      )
+      if !testMode {
+        DistributedNotificationCenter.default().postNotificationName(
+          squirrelRefreshNotification,
+          object: refreshNotificationObject,
+          userInfo: nil,
+          deliverImmediately: true
+        )
+      }
     } catch {
       log("write response failed: \(error.localizedDescription)")
     }
@@ -647,4 +686,5 @@ guard CommandLine.arguments.count >= 2 else {
   exit(2)
 }
 
-CloudPinyinService(userDirectoryPath: CommandLine.arguments[1]).run()
+CloudPinyinService(userDirectoryPath: CommandLine.arguments[1],
+                   testMode: CommandLine.arguments.dropFirst(2).first == "--test-mode").run()

@@ -15,6 +15,8 @@ helper 每次成功写入响应后都会发布 `SquirrelCloudPinyinResponseReady
 
 文件协议见 [`../../../docs/file-protocol-v1.md`](../../../docs/file-protocol-v1.md)。前端实现分别见 [`../fcitx5`](../fcitx5/README.md) 与 [`../squirrel`](../squirrel/README.md)。
 
-通过 `bash platforms/macos/common/manage-helper.sh install <Rime用户目录>` 为当前用户注册 launchd agent；两个前端使用不同目录时各自注册。agent 登录时启动，并在 helper 退出后重新启动。卸载时将 `install` 改为 `uninstall`。
+通过 `bash platforms/macos/common/manage-helper.sh install <Rime用户目录>` 为当前用户注册 launchd agent；两个前端使用不同目录时各自注册。agent 登录时启动，并在 helper 退出后重启。将 `install` 改为 `status`、`stop`、`start` 或 `uninstall` 可查看、停止、启动或卸载；安装记录支持用户目录移动后卸载。
 
 Lua 只读写状态文件，不在 Rime 初始化或输入回调中启动进程。helper 不可用时本地候选仍可正常使用。
+
+`helper_service_regression.sh` 使用隔离目录测试登录服务恢复和后台弱网调度；测试模式不访问公网、不发送刷新通知。

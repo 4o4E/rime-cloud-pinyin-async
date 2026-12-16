@@ -6,10 +6,11 @@ on:
 
 jobs:
   lifecycle:
+    if: github.repository == '4o4E/rime-cloud-pinyin-async'
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: [windows-latest, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +39,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./platforms/windows/tests/helper_service_regression.ps1
+      - name: Test expired requests and bounded network workers
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./platforms/windows/tests/weak_network_regression.ps1
       - name: Test macOS helper service
         if: runner.os == 'macOS'
         shell: bash

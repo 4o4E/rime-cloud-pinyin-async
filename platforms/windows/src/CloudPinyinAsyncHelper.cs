@@ -311,7 +311,13 @@ internal static class CloudPinyinAsyncHelper
                 DateTime due = pending.ModifiedUtc.AddMilliseconds(pending.DelayMilliseconds);
                 if (now >= due)
                 {
-                    pending.DeadlineUtc = now.AddMilliseconds(pending.TimeoutMilliseconds);
+                    pending.DeadlineUtc = due.AddMilliseconds(pending.TimeoutMilliseconds);
+                    if (now >= pending.DeadlineUtc)
+                    {
+                        Log("query expired before start id=" + pending.Id);
+                        pending = null;
+                        continue;
+                    }
                     active = new ActiveRequest { Request = pending };
                     Log(
                         "query begin id=" + pending.Id +
@@ -428,6 +434,12 @@ internal static class CloudPinyinAsyncHelper
                     " provider=" + completion.Result.Provider);
                 continue;
             }
+            if (DateTime.UtcNow >= active.Request.DeadlineUtc)
+            {
+                ExpireActiveRequest(active);
+                continue;
+            }
+
 
             ProviderResult result = completion.Result;
             if (string.Equals(result.Provider, "sogou", StringComparison.Ordinal))

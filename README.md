@@ -45,7 +45,7 @@ Fcitx5-Mac 的适配只增加一个进程外 helper、共享 Lua 和进程内刷
 4. 克隆本仓库：
 
    ```bash
-   git clone https://github.com/skykeyjoker/rime-cloud-pinyin-async.git
+   git clone https://github.com/4o4E/rime-cloud-pinyin-async.git
    cd rime-cloud-pinyin-async
    ```
 
@@ -143,7 +143,7 @@ platforms\windows\dist\cloud_pinyin_async_helper.exe
 
 小狼毫默认用户目录通常是 `%APPDATA%\Rime`。如果注册表 `HKCU\Software\Rime\Weasel` 配置了 `RimeUserDir`，请把下方变量改为实际目录。
 
-升级时先运行 `.\platforms\windows\manage-helper.ps1 -Action Uninstall`，并在当前 Windows 会话中结束旧版 `cloud_pinyin_async_helper.exe`，再替换正在使用的程序文件。
+从旧版升级时先执行安装命令接管旧任务，再运行 `.\platforms\windows\manage-helper.ps1 -Action Stop`，替换程序文件并重新执行安装命令。安装只接管属于同一用户和后台程序的旧任务。
 
 ```powershell
 $RimeUserDir = Join-Path $env:APPDATA 'Rime'
