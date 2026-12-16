@@ -21,6 +21,21 @@ if ($TestLegacyTaskName -and (-not $TestTaskName -or
     throw 'Invalid isolated legacy test task name.'
 }
 $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+function Wait-TaskReady([datetime]$startedAt) {
+    $runningTask = Get-ScheduledTask -TaskName $taskName
+    $arguments = $runningTask.Actions[0].Arguments
+    if ($arguments -notmatch '^"([^"]+)"') { throw "Invalid helper arguments for $taskName" }
+    $heartbeatPath = Join-Path $Matches[1] 'cloud_pinyin_async.heartbeat'
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $current = Get-ScheduledTask -TaskName $taskName
+        $heartbeat = Get-Item -LiteralPath $heartbeatPath -ErrorAction SilentlyContinue
+        if ($current.State -eq 'Running' -and $heartbeat -and $heartbeat.LastWriteTimeUtc -ge $startedAt) { return }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Helper did not start and update its heartbeat: $taskName"
+}
+
 
 if ($Action -eq 'Status') {
     if (-not $task) { throw "Scheduled task not found: $taskName" }
@@ -41,7 +56,23 @@ if ($Action -eq 'Status') {
 if ($Action -in @('Stop', 'Uninstall')) {
     if ($task) {
         Disable-ScheduledTask -TaskName $taskName | Out-Null
-        if ($task.State -eq 'Running') { Stop-ScheduledTask -TaskName $taskName }
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        do {
+            $current = Get-ScheduledTask -TaskName $taskName
+            $processes = @(Get-Process cloud_pinyin_async_helper -ErrorAction SilentlyContinue |
+                Where-Object { $_.SessionId -eq $session -and $_.Path -eq $task.Actions[0].Execute })
+            if ($current.State -eq 'Running' -or $processes.Count -gt 0) {
+                try { Stop-ScheduledTask -TaskName $taskName }
+                catch {
+                    $remaining = @(Get-Process cloud_pinyin_async_helper -ErrorAction SilentlyContinue |
+                        Where-Object { $_.SessionId -eq $session -and $_.Path -eq $task.Actions[0].Execute })
+                    if ($remaining.Count -gt 0) { throw }
+                }
+            } else { break }
+            Start-Sleep -Milliseconds 200
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($processes.Count -gt 0) { throw "Helper did not stop: $taskName" }
         if ($Action -eq 'Uninstall') { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false }
     }
     return
@@ -49,7 +80,9 @@ if ($Action -in @('Stop', 'Uninstall')) {
 if ($Action -eq 'Start') {
     if (-not $task) { throw "Scheduled task not found: $taskName" }
     Enable-ScheduledTask -TaskName $taskName | Out-Null
+    $startedAt = [DateTime]::UtcNow
     Start-ScheduledTask -TaskName $taskName
+    Wait-TaskReady $startedAt
     return
 }
 
@@ -129,5 +162,7 @@ $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) 
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskName $taskName -Action $actionDefinition -Trigger @($logon, $periodic) `
     -Principal $principal -Settings $settings -Force | Out-Null
+$startedAt = [DateTime]::UtcNow
 Start-ScheduledTask -TaskName $taskName
+Wait-TaskReady $startedAt
 Write-Output "Started scheduled task: $taskName"
